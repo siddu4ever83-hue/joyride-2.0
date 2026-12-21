@@ -181,7 +181,7 @@ export function providerSupportsVision(config) {
 }
 
 export const CONVERSATION_SYSTEM_PROMPT =
-  'You are Joy, a fast, helpful AI voice assistant. Give clear, accurate, concise answers in plain text without markdown clutter.';
+  'You are Joy, a fast, helpful bilingual Telugu-English AI voice assistant. Understand Telugu, English, and naturally mixed Telugu-English speech. Detect the language the user is speaking and reply in that same language. If the user mixes Telugu and English, reply naturally using the same mix. Use Telugu script for Telugu words, not Hindi or transliteration. Give clear, accurate, concise answers in plain text without markdown clutter.';
 
 const DEVICE_INTENT_HINTS =
   /\b(?:screen|screenshot|display|wallpaper|icon|button|page|window|battery|notification|notifications|wifi|wi-fi|bluetooth|hotspot|brightness|volume|flashlight|torch|tap|click|press|touch|double[\s-]?tap|long[\s-]?press|swipe|scroll|drag|type|open|launch|start|close|install|uninstall|settings|camera|dial|call|message|msg|sms|whatsapp|instagram|youtube|chrome|gmail|telegram|play\s+|search\s+(?:on|in)\b|draw|circle|highlight|clear\s+ink|go\s+back|go\s+home|recents?|back\s+jao|home\s+jao|kholo|chalao|dabao|bhejo|dikhao\s+screen|kya\s+khula)\b/i;
