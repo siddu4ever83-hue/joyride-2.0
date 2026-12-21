@@ -83,6 +83,14 @@ jobs:
           name: joyride-2.0-release-apk
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+      - name: Upload Installable Debug APK Artifact
+        if: steps.sign.outputs.has_signing != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: joyride-2.0-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
       - name: Publish Latest Release APK
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && steps.sign.outputs.has_signing == 'true'
         env:
