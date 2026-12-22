@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { TASK_STATUS, createTaskState, guardActionExecution, kernelClassifyIntent, kernelListProviders, kernelPrepareStep, kernelProcessResponse, parseOrderedTaskSteps, verifyStepOutcome } from '../kernel/runtime/skydive/multi_host.mjs';
 import { safetyAssessAction, safetyAssessPlan } from '../kernel/runtime/skydive/safety.mjs';
-import { PROVIDER_CATALOG, extractStreamDelta, providerSupportsVision, summarizePayloadStructure, validatePlanActions } from '../kernel/runtime/skydive/providers.mjs';
+import { PROVIDER_CATALOG, extractStreamDelta, normalizeSpokenCommand, providerSupportsVision, summarizePayloadStructure, validatePlanActions } from '../kernel/runtime/skydive/providers.mjs';
 
 const sampleElements = [
   { id: 1, role: 'Button', label: 'Settings', x: 270, y: 200, w: 120, h: 60, clickable: true },
@@ -620,4 +620,30 @@ test('Safety prompt deduplicates element labels and offline type_element waits 3
   const typeOut = kernelPrepareStep({ providerId: 'offline_demo' }, { ...obsConfirm, task: 'type hello' });
   const waitStep = typeOut.result.steps.find(s => s.kind === 'wait');
   assert.equal(waitStep?.ms, 360);
+});
+
+test('spoken Telugu commands map to commands the planner understands', () => {
+  const cases = {
+    'యూట్యూబ్ ఓపెన్ చెయ్': 'open YouTube',
+    'వాట్సాప్ ఓపెన్ చేయండి': 'open WhatsApp',
+    'YouTube ఓపెన్ చెయ్యి': 'open YouTube',
+    'YouTube open cheyyi': 'open YouTube',
+    'కెమెరా ఓపెన్': 'open Camera',
+    'క్రోమ్ తెరువు.': 'open Chrome',
+    'కిందికి స్క్రోల్ చెయ్': 'scroll down',
+    'పైకి స్క్రోల్ చెయ్': 'scroll up',
+    'వెనక్కి వెళ్ళు': 'go back',
+    'హోమ్ స్క్రీన్': 'go home',
+    'ఆపు': 'stop',
+  };
+  for (const [heard, want] of Object.entries(cases)) assert.equal(normalizeSpokenCommand(heard), want, heard);
+  assert.equal(parseOrderedTaskSteps(normalizeSpokenCommand('యూట్యూబ్ ఓపెన్ చెయ్'))[0].app, 'YouTube');
+});
+
+test('ordinary Telugu and English speech is left alone', () => {
+  for (const text of ['ఈరోజు వాతావరణం ఎలా ఉంది', 'నువ్వు ఎలా ఉన్నావ్', 'open YouTube', 'open Chrome and search weather', 'what is AI?', 'మీ పేరు ఏంటి?']) {
+    assert.equal(normalizeSpokenCommand(text), text);
+  }
+  assert.equal(kernelClassifyIntent({ providerId: 'gemini' }, { task: 'ఈరోజు వాతావరణం ఎలా ఉంది', step: 1 }).intent, 'conversation');
+  assert.equal(kernelClassifyIntent({ providerId: 'gemini' }, { task: 'వాట్సాప్‌లో రవికి మెసేజ్ పంపు', step: 1 }).intent, 'device_task');
 });

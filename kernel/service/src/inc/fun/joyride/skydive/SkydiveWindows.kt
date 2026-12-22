@@ -83,6 +83,12 @@ class SkydiveWindows : AccessibilityService() {
 
     data class Target(val id: Int, val app: String, val keyboard: Int?, val editor: AccessibilityNodeInfo?,
                       val input: Binding? = null)
+    /** Checks every visible app window, so split screen counts too. */
+    fun financeAppOpen(): Boolean = windows.any { window ->
+        window.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+            window.root?.packageName?.toString()?.let { FinanceApps.contains(this, it) } == true
+    }
+
     fun target(): Target? {
         if (instance !== this || getSystemService(KeyguardManager::class.java)!!.isKeyguardLocked ||
             !getSystemService(PowerManager::class.java)!!.isInteractive) return null

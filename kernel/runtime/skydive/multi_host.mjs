@@ -1,5 +1,5 @@
 import { safetyAssessAction, safetyAssessPlan } from './safety.mjs';
-import { PROVIDER_CATALOG, buildGeminiLiveSetup, buildProviderRequest, classifyTaskIntent, extractStreamDelta, offlinePlan, parseProviderResponse, planToAndroidSteps, providerMeta, providerSupportsVision, summarizePayloadStructure, tryInstantFastPlan, validateActionSchema, validatePlanActions } from './providers.mjs';
+import { PROVIDER_CATALOG, buildGeminiLiveSetup, buildProviderRequest, classifyTaskIntent, extractStreamDelta, normalizeSpokenCommand, offlinePlan, parseProviderResponse, planToAndroidSteps, providerMeta, providerSupportsVision, summarizePayloadStructure, tryInstantFastPlan, validateActionSchema, validatePlanActions } from './providers.mjs';
 
 export const TASK_STATUS = Object.freeze({
   PENDING: 'PENDING',
@@ -733,6 +733,8 @@ globalThis.multiCall = function multiCall(method, payloadJson) {
       return JSON.stringify(kernelListProviders());
     case 'classifyIntent':
       return JSON.stringify(kernelClassifyIntent(args.config, args.observation));
+    case 'normalizeSpeech':
+      return JSON.stringify({ text: normalizeSpokenCommand(args.text) });
     case 'initTaskState':
       return JSON.stringify(createTaskState(args.task, args.taskId));
     case 'guardStep':

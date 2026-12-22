@@ -7,11 +7,14 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
 import android.util.Log
 import android.view.Display
@@ -47,6 +50,9 @@ internal class MultiProviderSession(
         @Volatile private var cachedBundleCode: String? = null
         private const val MAX_CONVERSATION_MESSAGES = 6
         private const val MAX_ACTION_REPAIRS = 1
+        // Lets the speaker's tail and room echo die down before the mic opens.
+        private const val ECHO_TAIL_MS = 400L
+        private const val ECHO_WINDOW_MS = 5_000L
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -93,12 +99,26 @@ internal class MultiProviderSession(
     @Volatile private var busy = false
     @Volatile private var lastFailureReason: String? = null
     @Volatile private var lastSpokenLen = 0
+    @Volatile private var pendingUtterance: String? = null
+    @Volatile private var speechDeadline = 0L
+    @Volatile private var speechEndedAt = 0L
+    @Volatile private var lastSpokenText = ""
+    // Null means the recognizer rejected Telugu and the phone's own language is used.
+    private var recognitionLanguage: String? = "te-IN"
+    private val listenAgain = Runnable { if (!closed && !busy) listenNextVoiceTurn() }
 
     fun start() {
         main.post {
             tts = TextToSpeech(owner) { status ->
                 if (status == TextToSpeech.SUCCESS) {
-                    tts?.language = Locale.getDefault()
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {}
+                        override fun onDone(utteranceId: String?) = speechFinished(utteranceId)
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) = speechFinished(utteranceId)
+                        override fun onError(utteranceId: String?, errorCode: Int) = speechFinished(utteranceId)
+                        override fun onStop(utteranceId: String?, interrupted: Boolean) = speechFinished(utteranceId)
+                    })
                 }
             }
         }
@@ -174,20 +194,53 @@ internal class MultiProviderSession(
         confirmOverlay.cancel()
         main.post {
             tts?.stop()
+            speechFinished(pendingUtterance)
             if (closed) return@post
-            if (initialTask.isEmpty() && voiceLoop) listenNextVoiceTurn()
+            if (initialTask.isEmpty() && voiceLoop) scheduleListening(ECHO_TAIL_MS)
             else if (initialTask.isNotEmpty()) owner.end("Stopped by touch")
         }
     }
 
+    /** Called on the main thread when a payment or bank app appears or goes away. */
+    fun setPaused(paused: Boolean) {
+        if (closed) return
+        if (!paused) {
+            if (voiceLoop) scheduleListening(700)
+            return
+        }
+        activeJob?.cancel()
+        busy = false
+        confirmOverlay.cancel()
+        speech?.destroy()
+        speech = null
+        tts?.stop()
+        speechFinished(pendingUtterance)
+        if (initialTask.isNotEmpty()) owner.end("Stopped: payment or bank app opened")
+        else scheduleListening(1_000)
+    }
+
+    /** Fails the running task quietly instead of reading or capturing a payment screen. */
+    private suspend fun ensureNotPaused() {
+        withContext(Dispatchers.Main) { owner.observe() }
+        if (closed || owner.paused) throw CancellationException("Payment or bank app is open")
+    }
+
     private fun launchTask(taskText: String) {
-        if (closed || taskText.isBlank()) return
+        if (closed || owner.paused || taskText.isBlank()) return
         activeJob?.cancel()
         activeJob = scope.launch {
-            executeGoal(taskText.trim())
+            val command = runCatching {
+                callKernel("normalizeSpeech", JSONObject().put("text", taskText.trim())).optString("text")
+            }.getOrDefault("").ifBlank { taskText.trim() }
+            if (command == "stop") {
+                main.post { if (!closed) owner.end("Stopped by voice") }
+                return@launch
+            }
+            executeGoal(command)
             if (!closed && initialTask.isEmpty() && voiceLoop) {
-                delay(450)
-                main.post { if (!closed) listenNextVoiceTurn() }
+                // Opening the mic while Joy is still talking makes it answer its own voice.
+                while (!closed && isSpeaking()) delay(80)
+                scheduleListening(ECHO_TAIL_MS)
             } else if (!closed) {
                 val failure = lastFailureReason
                 val waitMs = when {
@@ -201,8 +254,43 @@ internal class MultiProviderSession(
         }
     }
 
+    private fun isSpeaking(): Boolean =
+        pendingUtterance != null && SystemClock.elapsedRealtime() < speechDeadline
+
+    private fun speechFinished(utteranceId: String?) {
+        if (utteranceId != null && utteranceId == pendingUtterance) {
+            pendingUtterance = null
+            speechEndedAt = SystemClock.elapsedRealtime()
+        }
+    }
+
+    /** One pending restart at most, so two recognizers never compete for the mic. */
+    private fun scheduleListening(delayMs: Long) {
+        main.removeCallbacks(listenAgain)
+        main.postDelayed(listenAgain, delayMs)
+    }
+
+    private fun isOwnEcho(heard: String): Boolean {
+        if (SystemClock.elapsedRealtime() - speechEndedAt > ECHO_WINDOW_MS) return false
+        fun words(text: String) = text.lowercase().split(Regex("[^\\p{L}\\p{M}\\p{N}]+")).filter { it.isNotEmpty() }
+        val heardWords = words(heard)
+        if (heardWords.size < 3) return false
+        val spoken = words(lastSpokenText).toSet()
+        return heardWords.count { it in spoken } >= heardWords.size * 0.8
+    }
+
     private fun listenNextVoiceTurn() {
         if (closed || busy) return
+        if (owner.paused) {
+            // Keep the mic off, but recheck in case the closing event was missed.
+            owner.observe()
+            scheduleListening(1_000)
+            return
+        }
+        if (isSpeaking()) {
+            scheduleListening(200)
+            return
+        }
         if (owner.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             owner.showBanner("Allow mic in Joyride, or use Type task")
             return
@@ -211,6 +299,7 @@ internal class MultiProviderSession(
             owner.showBanner("Speech recognition unavailable on device")
             return
         }
+        main.removeCallbacks(listenAgain)
         speech?.destroy()
         val recognizer = SpeechRecognizer.createSpeechRecognizer(owner)
         speech = recognizer
@@ -233,16 +322,22 @@ internal class MultiProviderSession(
                 if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
                     error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
                 ) {
+                    if (recognitionLanguage != null) {
+                        recognitionLanguage = null
+                        scheduleListening(300)
+                        return
+                    }
                     owner.showBanner("Speech recognition unavailable — try Type task")
                     return
                 }
                 // Restart silently on no-match/timeout so voice stays responsive.
-                main.postDelayed({ if (!closed && !busy) listenNextVoiceTurn() }, 700)
+                scheduleListening(if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) 300 else 1_200)
             }
             override fun onResults(results: Bundle?) {
                 val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-                if (spoken.isEmpty()) {
-                    main.postDelayed({ if (!closed && !busy) listenNextVoiceTurn() }, 500)
+                if (closed || busy) return
+                if (spoken.isEmpty() || isSpeaking() || isOwnEcho(spoken)) {
+                    scheduleListening(300)
                     return
                 }
                 if (spoken.equals("stop", ignoreCase = true) || spoken.equals("cancel", ignoreCase = true)) {
@@ -256,6 +351,16 @@ internal class MultiProviderSession(
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            recognitionLanguage?.let { language ->
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                    putStringArrayListExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
+                        arrayListOf("te-IN", "en-IN"),
+                    )
+                }
+            }
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
         }
@@ -591,6 +696,8 @@ internal class MultiProviderSession(
     private fun describeError(e: Exception): Pair<String, String> {
         val raw = providerStore.redactSecrets(e.message ?: e.javaClass.simpleName)
         return when {
+            e is FinanceBlockedException ->
+                "పేమెంట్, బ్యాంక్ యాప్స్ నేను తెరవను" to "పేమెంట్, బ్యాంక్ యాప్స్ నేను తెరవను"
             e is SocketTimeoutException || raw.contains("timeout", ignoreCase = true) || raw.contains("timed out", ignoreCase = true) ->
                 "AI request timed out — check internet or try a faster model" to "AI server timed out."
             e is UnknownHostException || e is ConnectException ->
@@ -612,6 +719,7 @@ internal class MultiProviderSession(
         isConversation: Boolean = false,
         taskState: JSONObject? = null,
     ): JSONObject {
+        if (includeScreenTree) ensureNotPaused()
         val cw = captureSize.first
         val ch = captureSize.second
         val pid = activeConfig.optString("providerId")
@@ -640,6 +748,14 @@ internal class MultiProviderSession(
     }
 
     private suspend fun captureScreenBase64(targetW: Int, targetH: Int): String {
+        ensureNotPaused()
+        val image = captureScreenImage(targetW, targetH)
+        // The app may have opened while the picture was being taken.
+        ensureNotPaused()
+        return image
+    }
+
+    private suspend fun captureScreenImage(targetW: Int, targetH: Int): String {
         val imgW = (targetW / 2).coerceAtLeast(270)
         val imgH = (targetH / 2).coerceAtLeast(480)
         val (firstImg, firstErr) = withTimeoutOrNull(3_000L) { takeScreenshotOnce(imgW, imgH) } ?: ("" to null)
@@ -1217,6 +1333,7 @@ internal class MultiProviderSession(
             return LaunchOutcome.Ambiguous(query, fuzzyMatches.map { it.first }.take(4))
         }
         val (label, pkg) = fuzzyMatches.first()
+        if (FinanceApps.contains(owner, pkg)) throw FinanceBlockedException(label)
         if (currentForegroundPackage() == pkg) {
             return LaunchOutcome.AlreadyForeground(label, pkg)
         }
@@ -1229,8 +1346,21 @@ internal class MultiProviderSession(
 
     private fun speak(text: String) {
         if (closed || text.isBlank()) return
+        val id = "joy-${System.nanoTime()}"
+        // Set before posting so the mic cannot reopen ahead of the speech. The deadline covers engines that never report back.
+        speechDeadline = SystemClock.elapsedRealtime() + (text.length * 130L + 4_000L).coerceAtMost(60_000L)
+        lastSpokenText = text
+        pendingUtterance = id
         main.post {
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "joy-${System.nanoTime()}")
+            val engine = tts
+            if (closed || engine == null) {
+                speechFinished(id)
+                return@post
+            }
+            val telugu = text.any { it in '\u0C00'..'\u0C7F' }
+            val wanted = if (telugu) Locale.forLanguageTag("te-IN") else Locale.forLanguageTag("en-IN")
+            if (engine.setLanguage(wanted) < TextToSpeech.LANG_AVAILABLE) engine.setLanguage(Locale.getDefault())
+            if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) speechFinished(id)
         }
     }
 
@@ -1242,6 +1372,7 @@ internal class MultiProviderSession(
         closed = true
         activeJob?.cancel()
         confirmOverlay.cancel()
+        main.removeCallbacks(listenAgain)
         main.post {
             speech?.destroy()
             speech = null

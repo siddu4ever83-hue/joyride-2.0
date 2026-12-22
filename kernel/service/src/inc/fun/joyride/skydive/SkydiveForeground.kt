@@ -48,6 +48,8 @@ class SkydiveForeground : android.app.Service() {
     private var peak = 0
     @Volatile var generation = -1L
         private set
+    @Volatile var paused = false
+        private set
     private val locked = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = end("Screen locked")
     }
@@ -130,7 +132,19 @@ class SkydiveForeground : android.app.Service() {
         if (::screen.isInitialized) observe()
     }
 
+    /** Stops everything while a payment or bank app is visible and carries on once it is gone. */
+    private fun checkFinanceApps() {
+        val open = runCatching { ax.financeAppOpen() }.getOrDefault(paused)
+        if (open == paused) return
+        paused = open
+        if (open) interruptInput()
+        showBanner(if (open) "పేమెంట్ / బ్యాంక్ యాప్ తెరిచి ఉంది. Joyride ఆగింది" else "Joyride మళ్లీ పని చేస్తోంది")
+        multi?.setPaused(open)
+    }
+
     fun observe() {
+        if (active !== this) return
+        checkFinanceApps()
         if (active !== this) return
         val bounds = ax.getSystemService(WindowManager::class.java)!!.maximumWindowMetrics.bounds
         val resized = bounds != screen
@@ -171,6 +185,7 @@ class SkydiveForeground : android.app.Service() {
     fun dispatchUnchecked(method: String, p: JSONObject, done: (Boolean) -> Unit) {
         if (active !== this) return done(false)
         observe()
+        if (paused) return done(false)
         if (w == 0 || h == 0) {
             val cap = captureSize()
             w = cap.first
@@ -206,7 +221,7 @@ class SkydiveForeground : android.app.Service() {
     }
 
     fun frame(epoch: Long, stamp: Long, width: Int, height: Int): Boolean {
-        if (active !== this || epoch != generation || epoch < 0) return false
+        if (active !== this || paused || epoch != generation || epoch < 0) return false
         // The encoder can still have a picture from the previous orientation queued.
         if ((width > height) != (screen.width() > screen.height())) return false
         if (w != 0 && (w != width || h != height)) {
@@ -231,6 +246,7 @@ class SkydiveForeground : android.app.Service() {
             return done(true)
         }
         observe()
+        if (paused) return done(false)
         val window = target ?: return done(false)
         if (p.optLong("input_window", -1) != generation || w == 0) return done(false)
         // Shortcuts and typing can start an action without moving the pointer.
