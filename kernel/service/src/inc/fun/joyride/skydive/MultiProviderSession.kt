@@ -5,7 +5,6 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.Build
@@ -106,19 +105,18 @@ internal class MultiProviderSession(
     @Volatile private var lastSpokenText = ""
     // Null means the recognizer rejected Telugu and the phone's own language is used.
     private var recognitionLanguage: String? = "te-IN"
-    private val audio = owner.getSystemService(AudioManager::class.java)!!
-    private val talkButton = SkydiveTalkButton(ax) { talkNow() }
-    // Listening takes audio focus, which pauses the user's song. While media plays the mic opens only on a tap.
-    private var tappedToTalk = false
-    private var mediaSeen = 0
-    private var mediaLastAt = 0L
-    private var mediaCheckAfter = 0L
-    private val listenAgain = Runnable { if (!closed && !busy) listenNextVoiceTurn() }
+    private val wakeWord = WakeWord(owner, onWake = { wakeUp() }, onUnavailable = { rest() })
+    // Shown only when the wake word engine cannot run on this phone.
+    private val talkButton = SkydiveTalkButton(ax) { wakeUp() }
+    private var followUp = false
+    @Volatile private var ttsReady = false
+    private val listenAgain = Runnable { rest() }
 
     fun start() {
         main.post {
             tts = TextToSpeech(owner) { status ->
                 if (status == TextToSpeech.SUCCESS) {
+                    ttsReady = true
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {}
                         override fun onDone(utteranceId: String?) = speechFinished(utteranceId)
@@ -137,8 +135,11 @@ internal class MultiProviderSession(
                     owner.connected(voice = initialTask.isEmpty())
                     if (initialTask.isNotEmpty()) {
                         launchTask(initialTask)
+                    } else if (voiceLoop) {
+                        rest()
+                        owner.showBanner("“హే జాయ్” అని పిలవండి")
                     } else {
-                        listenNextVoiceTurn()
+                        listenForCommand()
                     }
                 }
             } catch (e: Exception) {
@@ -221,7 +222,8 @@ internal class MultiProviderSession(
         confirmOverlay.cancel()
         speech?.destroy()
         speech = null
-        tappedToTalk = false
+        followUp = false
+        wakeWord.stop()
         talkButton.hide()
         tts?.stop()
         speechFinished(pendingUtterance)
@@ -237,6 +239,8 @@ internal class MultiProviderSession(
 
     private fun launchTask(taskText: String) {
         if (closed || owner.paused || taskText.isBlank()) return
+        wakeWord.stop()
+        owner.hideBanner()
         activeJob?.cancel()
         activeJob = scope.launch {
             val command = runCatching {
@@ -250,6 +254,8 @@ internal class MultiProviderSession(
             if (!closed && initialTask.isEmpty() && voiceLoop) {
                 // Opening the mic while Joy is still talking makes it answer its own voice.
                 while (!closed && isSpeaking()) delay(80)
+                // A question from Joy deserves an answer without calling its name again.
+                followUp = lastFailureReason == null && lastSpokenLen > 0 && lastSpokenText.trimEnd().endsWith("?")
                 scheduleListening(ECHO_TAIL_MS)
             } else if (!closed) {
                 val failure = lastFailureReason
@@ -274,7 +280,7 @@ internal class MultiProviderSession(
         }
     }
 
-    /** One pending restart at most, so two recognizers never compete for the mic. */
+    /** One pending return to rest at most, so two listeners never compete for the mic. */
     private fun scheduleListening(delayMs: Long) {
         main.removeCallbacks(listenAgain)
         main.postDelayed(listenAgain, delayMs)
@@ -289,47 +295,8 @@ internal class MultiProviderSession(
         return heardWords.count { it in spoken } >= heardWords.size * 0.8
     }
 
-    private fun talkNow() {
-        if (closed || busy || owner.paused) return
-        tts?.stop()
-        speechFinished(pendingUtterance)
-        tappedToTalk = true
-        listenNextVoiceTurn()
-    }
-
-    private fun voiceTurnEnded() {
-        // The song we paused needs a moment to resume before we can tell that it is playing.
-        if (tappedToTalk) mediaCheckAfter = SystemClock.elapsedRealtime() + 2_500L
-        tappedToTalk = false
-    }
-
-    /** Keeps the mic closed during songs and videos so they are neither interrupted nor mistaken for the user. */
-    private fun waitForMedia(): Boolean {
-        val now = SystemClock.elapsedRealtime()
-        if (now < mediaCheckAfter) {
-            scheduleListening(mediaCheckAfter - now)
-            return true
-        }
-        if (audio.isMusicActive) {
-            mediaLastAt = now
-            // Two checks in a row, so the end of Joy's own speech does not count as a song.
-            if (++mediaSeen >= 2 && !talkButton.isShowing) {
-                talkButton.show()
-                owner.showBanner("ఆడియో ప్లే అవుతోంది. మాట్లాడాలంటే 🎤 నొక్కండి")
-            }
-            scheduleListening(if (mediaSeen < 2) 500 else 1_000)
-            return true
-        }
-        // Wait out short gaps between songs.
-        if (mediaSeen >= 2 && now - mediaLastAt < 2_000L) {
-            scheduleListening(500)
-            return true
-        }
-        mediaSeen = 0
-        return false
-    }
-
-    private fun listenNextVoiceTurn() {
+    /** Stays silent and invisible until the user says "Hey Joy". */
+    private fun rest() {
         if (closed || busy) return
         if (owner.paused) {
             // Keep the mic off, but recheck in case the closing event was missed.
@@ -341,8 +308,32 @@ internal class MultiProviderSession(
             scheduleListening(200)
             return
         }
-        if (!tappedToTalk && waitForMedia()) return
+        if (followUp) {
+            followUp = false
+            listenForCommand()
+            return
+        }
+        main.removeCallbacks(listenAgain)
+        speech?.destroy()
+        speech = null
+        owner.setAwake(false)
+        if (!wakeWord.start()) talkButton.show()
+    }
+
+    private fun wakeUp() {
+        if (closed || busy || owner.paused) return
+        wakeWord.stop()
         talkButton.hide()
+        tts?.stop()
+        speechFinished(pendingUtterance)
+        owner.setAwake(true)
+        owner.showBanner("చెప్పండి బాస్…")
+        listenForCommand()
+    }
+
+    /** Hears one command. Runs only after the wake word, a tap or a question from Joy. */
+    private fun listenForCommand() {
+        if (closed || busy || owner.paused) return
         if (owner.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             owner.showBanner("Allow mic in Joyride, or use Type task")
             return
@@ -356,9 +347,7 @@ internal class MultiProviderSession(
         val recognizer = SpeechRecognizer.createSpeechRecognizer(owner)
         speech = recognizer
         recognizer.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
-                owner.showBanner("Listening...")
-            }
+            override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
@@ -367,7 +356,6 @@ internal class MultiProviderSession(
             override fun onEvent(eventType: Int, params: Bundle?) {}
             override fun onError(error: Int) {
                 if (closed || !voiceLoop) return
-                voiceTurnEnded()
                 if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                     owner.showBanner("Microphone permission required for voice")
                     return
@@ -377,29 +365,28 @@ internal class MultiProviderSession(
                 ) {
                     if (recognitionLanguage != null) {
                         recognitionLanguage = null
-                        scheduleListening(300)
+                        main.postDelayed({ listenForCommand() }, 300)
                         return
                     }
                     owner.showBanner("Speech recognition unavailable — try Type task")
                     return
                 }
-                // Restart silently on no-match/timeout so voice stays responsive.
-                scheduleListening(if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) 300 else 1_200)
+                // Nothing was said, so go back to waiting without a word.
+                owner.hideBanner()
+                scheduleListening(200)
             }
             override fun onResults(results: Bundle?) {
                 val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                 if (closed || busy) return
-                val fromMedia = !tappedToTalk && audio.isMusicActive
-                voiceTurnEnded()
-                if (spoken.isEmpty() || fromMedia || isSpeaking() || isOwnEcho(spoken)) {
-                    scheduleListening(300)
+                if (spoken.isEmpty() || isSpeaking() || isOwnEcho(spoken)) {
+                    owner.hideBanner()
+                    scheduleListening(200)
                     return
                 }
                 if (spoken.equals("stop", ignoreCase = true) || spoken.equals("cancel", ignoreCase = true)) {
                     main.post { owner.end("Stopped by voice") }
                     return
                 }
-                owner.showBanner("Heard: $spoken")
                 launchTask(spoken)
             }
         })
@@ -423,9 +410,6 @@ internal class MultiProviderSession(
             owner.showBanner("Mic error — try again")
         }
     }
-
-    private fun activeModelShort(): String =
-        activeConfig.optString("model").ifBlank { "AI" }.substringAfterLast('/')
 
     private fun appendConversationTurn(role: String, text: String) {
         val clipped = text.trim().take(280)
@@ -529,9 +513,6 @@ internal class MultiProviderSession(
                         }
                     }
                     "http" -> {
-                        val pid = activeConfig.optString("providerId")
-                        val shortName = ProviderConfig.spec(pid).shortName
-                        owner.showBanner("Processing your request...")
                         val rawBody = postHttpWithModelFallback(prepared.getJSONObject("request"), activeObs, false)
                         callKernel(
                             "processResponse",
@@ -542,7 +523,6 @@ internal class MultiProviderSession(
                         ).also { it.optJSONObject("taskState")?.let { ts -> taskState = ts } }
                     }
                     "gemini_live" -> {
-                        owner.showBanner("Connecting Gemini Live (${activeModelShort()})...")
                         val rawLive = queryGeminiLiveWithFallback(prepared.getJSONObject("live"), activeObs)
                         callKernel(
                             "processResponse",
@@ -563,7 +543,6 @@ internal class MultiProviderSession(
                     Log.w("Joyride", "Action validation failed ($code): $errMsg | struct=$payloadStruct")
                     if (repairAttempts < MAX_ACTION_REPAIRS && !closed) {
                         repairAttempts++
-                        owner.showBanner("Fixing AI action format...")
                         val repairObs = JSONObject(activeObs.toString())
                             .put("lastError", responseObj.optString("repairInstruction", errMsg))
                             .put("forceDeviceMode", true)
@@ -597,11 +576,9 @@ internal class MultiProviderSession(
                 val confirmObj = responseObj.optJSONObject("requiresConfirm")
                 if (confirmObj != null) {
                     val reason = confirmObj.optString("reason", "Allow this action?")
-                    owner.showBanner("Waiting for confirmation...")
                     val approved = confirmOverlay.ask(reason)
                     if (!approved) {
                         speak("Cancelled.")
-                        owner.showBanner("Cancelled by user")
                         break
                     }
                 }
@@ -679,14 +656,12 @@ internal class MultiProviderSession(
                             break
                         }
                         lastError = reason
-                        owner.showBanner("Retrying step (${taskState.optInt("retry_count")}/2)...")
                         delay(180)
                         continue
                     }
                     if (vOutcome.optBoolean("taskDone", false)) {
                         if (say.isNotEmpty()) {
                             lastSpokenLen = say.length
-                            owner.showBanner(say)
                             speak(say)
                         }
                         break
@@ -695,7 +670,6 @@ internal class MultiProviderSession(
                     if (lastError.isEmpty() && responseObj.optBoolean("done", false)) {
                         if (say.isNotEmpty()) {
                             lastSpokenLen = say.length
-                            owner.showBanner(say)
                             speak(say)
                         }
                         break
@@ -705,7 +679,6 @@ internal class MultiProviderSession(
                 if (label.isNotEmpty()) history.add(label)
                 if (say.isNotEmpty() && lastOutcome?.ok != false) {
                     lastSpokenLen = say.length
-                    owner.showBanner(say)
                     speak(say)
                 }
                 delay(120)
@@ -743,7 +716,6 @@ internal class MultiProviderSession(
             appendConversationTurn("user", task)
             appendConversationTurn("assistant", say)
             lastSpokenLen = say.length
-            owner.showBanner(say)
             speak(say)
         }
     }
@@ -754,14 +726,14 @@ internal class MultiProviderSession(
             e is FinanceBlockedException ->
                 "పేమెంట్, బ్యాంక్ యాప్స్ నేను తెరవను" to "పేమెంట్, బ్యాంక్ యాప్స్ నేను తెరవను"
             e is SocketTimeoutException || raw.contains("timeout", ignoreCase = true) || raw.contains("timed out", ignoreCase = true) ->
-                "AI request timed out — check internet or try a faster model" to "AI server timed out."
+                "AI నుంచి జవాబు రాలేదు. ఇంటర్నెట్ చూడండి" to "జవాబు రాలేదు. ఇంటర్నెట్ చూడండి."
             e is UnknownHostException || e is ConnectException ->
-                "No internet connection — cannot reach AI server" to "No internet connection."
+                "ఇంటర్నెట్ లేదు" to "ఇంటర్నెట్ లేదు."
             e is HttpStatusException && (e.status == 401 || e.status == 403) ->
-                "API key rejected (HTTP ${e.status}) — check your key in setup" to "API key rejected."
+                "API key పనిచేయట్లేదు (${e.status}). సెట్టింగ్స్‌లో చూడండి" to "ఏపీఐ కీ పనిచేయట్లేదు."
             e is HttpStatusException && e.status == 429 ->
-                "Rate limit or free quota exceeded — wait a moment or switch model" to "Rate limit reached."
-            else -> raw.ifBlank { "Request failed" } to "Request failed. Check the banner on screen."
+                "ఫ్రీ లిమిట్ అయిపోయింది. కొంచెం ఆగి అడగండి" to "ఫ్రీ లిమిట్ అయిపోయింది. కొంచెం ఆగి అడగండి."
+            else -> raw.ifBlank { "Request failed" } to "ఈ పని కాలేదు."
         }
     }
 
@@ -932,8 +904,7 @@ internal class MultiProviderSession(
             for (candidate in allCandidates) {
                 if (closed) break
                 activeConfig.put("model", candidate)
-                owner.showBanner("Switching to ${candidate.substringAfterLast('/')}...")
-                val retryPrepared = callKernel(
+                                val retryPrepared = callKernel(
                     "prepareStep",
                     JSONObject().put("config", activeConfig).put("observation", obs),
                 )
@@ -992,10 +963,10 @@ internal class MultiProviderSession(
 
     private suspend fun postHttpWithTransientRetry(req: JSONObject, isConversation: Boolean): String {
         return try {
-            postHttp(req, streamConversation = isConversation)
+            postHttp(req)
         } catch (e: EOFException) {
             if (closed) throw e
-            postHttp(req, forceClose = true, streamConversation = isConversation)
+            postHttp(req, forceClose = true)
         }
     }
 
@@ -1022,7 +993,6 @@ internal class MultiProviderSession(
                 try {
                     val out = queryGeminiLive(retryPrepared.getJSONObject("live"), obs)
                     ProviderConfig(owner).setModel("gemini_live", candidate)
-                    owner.showBanner("Switched to ${candidate.substringAfterLast('/')}")
                     return out
                 } catch (err: Exception) {
                     failedModels += candidate
@@ -1039,7 +1009,6 @@ internal class MultiProviderSession(
                 activeConfig.put("providerId", "gemini")
                     .put("model", restConfig.getString("model"))
                     .put("baseUrl", restConfig.getString("baseUrl"))
-                owner.showBanner("Live unavailable — switched to Gemini Flash")
                 return postHttpWithModelFallback(restPrep.getJSONObject("request"), obs, false)
             }
             activeConfig.put("model", cur)
@@ -1079,7 +1048,6 @@ internal class MultiProviderSession(
     private suspend fun postHttp(
         req: JSONObject,
         forceClose: Boolean = false,
-        streamConversation: Boolean = false,
     ): String = withContext(Dispatchers.IO) {
         val t0 = System.nanoTime()
         val url = URL(req.getString("url"))
@@ -1117,7 +1085,6 @@ internal class MultiProviderSession(
                 var sseErrorPayload: String? = null
                 var sawSse = contentType.contains("text/event-stream")
                 var ttftMs = -1L
-                var lastBannerUpdateMs = 0L
                 stream?.bufferedReader(Charsets.UTF_8)?.use { reader ->
                     while (!closed) {
                         val line = reader.readLine() ?: break
@@ -1136,13 +1103,6 @@ internal class MultiProviderSession(
                         if (delta.isNotEmpty()) {
                             if (ttftMs < 0L) ttftMs = (System.nanoTime() - t0) / 1_000_000L
                             acc.append(delta)
-                            if (streamConversation) {
-                                val nowMs = System.currentTimeMillis()
-                                if (nowMs - lastBannerUpdateMs >= 160L) {
-                                    lastBannerUpdateMs = nowMs
-                                    owner.showBanner(acc.toString().take(140))
-                                }
-                            }
                         } else if (payload.contains("\"error\"")) {
                             val parsedErr = runCatching { JSONObject(payload) }.getOrNull()
                             if (parsedErr != null && !parsedErr.isNull("error")) sseErrorPayload = payload
@@ -1233,7 +1193,6 @@ internal class MultiProviderSession(
         val kind = step.getString("kind")
         return when (kind) {
             "announce" -> {
-                owner.showBanner(step.getString("text"))
                 StepExecOutcome(ok = true)
             }
             "wait" -> {
@@ -1401,6 +1360,11 @@ internal class MultiProviderSession(
 
     private fun speak(text: String) {
         if (closed || text.isBlank()) return
+        // Replies are only spoken. Text appears when the phone has no voice to say them with.
+        if (!ttsReady) {
+            owner.showBanner(text.take(140))
+            return
+        }
         val id = "joy-${System.nanoTime()}"
         // Set before posting so the mic cannot reopen ahead of the speech. The deadline covers engines that never report back.
         speechDeadline = SystemClock.elapsedRealtime() + (text.length * 130L + 4_000L).coerceAtMost(60_000L)
@@ -1429,6 +1393,7 @@ internal class MultiProviderSession(
         confirmOverlay.cancel()
         main.removeCallbacks(listenAgain)
         main.post {
+            wakeWord.close()
             talkButton.hide()
             speech?.destroy()
             speech = null

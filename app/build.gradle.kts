@@ -7,12 +7,14 @@ android {
     dependenciesInfo { includeInApk = false }
     // Package native libraries unchanged so builds match with or without the NDK.
     packaging.jniLibs.keepDebugSymbols += "**/*.so"
+    // Only the JNI build of the wake word engine is used.
+    packaging.jniLibs.excludes += setOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
     defaultConfig {
         applicationId = "inc.fun.joyride"
         minSdk = 33
         targetSdk = 37
-        versionCode = 27
-        versionName = "0.1.26"
+        versionCode = 28
+        versionName = "0.1.27"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -49,6 +51,8 @@ android {
 }
 
 dependencies {
+    // Downloaded by scripts/fetch-wakeword.sh
+    implementation(files("libs/sherpa-onnx.aar"))
     implementation("androidx.activity:activity:1.13.0")
     implementation("androidx.browser:browser:1.10.0")
     implementation("io.github.dokar3:quickjs-kt-android:1.0.3")

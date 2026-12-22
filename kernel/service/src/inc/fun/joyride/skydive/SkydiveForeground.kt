@@ -50,8 +50,20 @@ class SkydiveForeground : android.app.Service() {
         private set
     @Volatile var paused = false
         private set
-    private val locked = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = end("Screen locked")
+    private var waitsForName = false
+    private var locked = false
+    private var financeOpen = false
+    private val screenState = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!waitsForName) {
+                if (intent.action == Intent.ACTION_SCREEN_OFF) end("Screen locked")
+                return
+            }
+            // Keep the session, but never listen or act on a locked phone.
+            locked = getSystemService(KeyguardManager::class.java)!!.isKeyguardLocked ||
+                !getSystemService(PowerManager::class.java)!!.isInteractive
+            updatePause()
+        }
     }
     override fun onBind(intent: Intent?) = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -85,7 +97,11 @@ class SkydiveForeground : android.app.Service() {
         }
         startForeground(1, note, serviceTypes)
         current.value = this
-        registerReceiver(locked, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
+        waitsForName = !isProSkydive && task.isEmpty() && useVoiceLoop
+        registerReceiver(screenState, IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }, RECEIVER_NOT_EXPORTED)
         try {
             screen = ax.getSystemService(WindowManager::class.java)!!.maximumWindowMetrics.bounds
             controls = SkydiveOverlays(ax, timing.getJSONObject("overlay").getLong("announcementMs"))
@@ -110,7 +126,7 @@ class SkydiveForeground : android.app.Service() {
                 ).also { it.start() }
             }
             main.postDelayed(deadline, handshake.toLong())
-            main.postDelayed({ end(getString(R.string.pill_timeout), timedOut = true) },
+            if (!waitsForName) main.postDelayed({ end(getString(R.string.pill_timeout), timedOut = true) },
                 transport.getLong("skydiveCallMs"))
         } catch (_: Exception) { end("Could not start screen sharing. Check app control and try again.") }
         return START_NOT_STICKY
@@ -119,7 +135,7 @@ class SkydiveForeground : android.app.Service() {
     fun connected(voice: Boolean) {
         if (active !== this) return
         main.removeCallbacks(deadline)
-        controls?.connected(voice)
+        controls?.connected(voice && !waitsForName)
         MainActivity.update(getString(if (voice) R.string.listening else R.string.working))
         observe()
         Log.i("Joyride", "Connected in ${SystemClock.elapsedRealtime()-start} ms")
@@ -134,12 +150,27 @@ class SkydiveForeground : android.app.Service() {
 
     /** Stops everything while a payment or bank app is visible and carries on once it is gone. */
     private fun checkFinanceApps() {
-        val open = runCatching { ax.financeAppOpen() }.getOrDefault(paused)
-        if (open == paused) return
-        paused = open
-        if (open) interruptInput()
-        showBanner(if (open) "పేమెంట్ / బ్యాంక్ యాప్ తెరిచి ఉంది. Joyride ఆగింది" else "Joyride మళ్లీ పని చేస్తోంది")
-        multi?.setPaused(open)
+        val open = runCatching { ax.financeAppOpen() }.getOrDefault(financeOpen)
+        if (open == financeOpen) return
+        financeOpen = open
+        if (open) showBanner("పేమెంట్ యాప్: Joyride ఆగింది")
+        updatePause()
+    }
+
+    private fun updatePause() {
+        val pause = financeOpen || locked
+        if (active !== this || pause == paused) return
+        paused = pause
+        if (pause) interruptInput()
+        multi?.setPaused(pause)
+    }
+
+    fun setAwake(awake: Boolean) {
+        if (active === this) controls?.setAwake(awake)
+    }
+
+    fun hideBanner() {
+        main.post { if (active === this) controls?.hideBanner() }
     }
 
     fun observe() {
@@ -279,7 +310,7 @@ class SkydiveForeground : android.app.Service() {
         generation = -1
         main.removeCallbacksAndMessages(null)
         gesture?.cancel()
-        unregisterReceiver(locked)
+        unregisterReceiver(screenState)
         peer?.close()
         peer = null
         multi?.close()

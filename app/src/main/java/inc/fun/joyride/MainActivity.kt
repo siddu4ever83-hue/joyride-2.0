@@ -268,7 +268,7 @@ class MainActivity : ComponentActivity() {
                     offerWidget = offerWidget || StartWidget.takeOffer(this, setup)
                 }
                 val status = if (controlsWait.deadline != 0L) getString(R.string.controls_wait) else message
-                val badge = "${providers.summaryBadge(login.signedIn)} · Switch"
+                val badge = getString(R.string.settings_badge)
                 view.show(live, pendingStart, status, badge, if (offerWidget) ::addWidget else null)
             }
         }

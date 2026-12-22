@@ -41,6 +41,16 @@ internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: L
         if (voice) pointer.greet() else pointer.finishConnecting()
     }
 
+    /** Hides Joy and lets the screen sleep while it waits for its name. */
+    fun setAwake(awake: Boolean) {
+        pointer.visibility = if (awake) View.VISIBLE else View.INVISIBLE
+        if (!awake) ink.clear()
+        val keepOn = if (awake) FLAG_KEEP_SCREEN_ON else 0
+        if (layer.parent != null) wm.updateViewLayout(layer, layout(MATCH_PARENT, MATCH_PARENT, FLAG_NOT_TOUCHABLE or keepOn))
+    }
+
+    fun hideBanner() = banner.dismiss()
+
     fun dismissGreeting() = pointer.dismissGreeting()
 
     fun announce(value: String) = banner.show(value).also { if (it) pointer.dismissGreeting() }

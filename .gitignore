@@ -12,3 +12,7 @@ local.properties
 .DS_Store
 
 /dist/
+
+/app/libs/
+/app/src/main/assets/kws/*.onnx
+/app/src/main/assets/kws/tokens.txt
