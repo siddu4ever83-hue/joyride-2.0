@@ -26,7 +26,7 @@
     <string name="manual_widget">Touch and hold an empty spot on your Home screen, then choose Widgets → Joyride 2.0 → Start Joyride.</string>
     <!-- The animation paints each dot independently. -->
     <string name="connecting" tools:ignore="TypographyEllipsis">Connecting...</string>
-    <string name="listening">“హే జాయ్” అని పిలవండి</string>
+    <string name="listening">“జానీ” అని పిలవండి</string>
     <string name="settings_badge">సెట్టింగ్స్</string>
     <string name="voice_greeting">"Let's ride!"</string>
     <string name="working">Working</string>

@@ -1,11 +1,8 @@
 package inc.`fun`.joyride.skydive
 
-import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
@@ -14,7 +11,7 @@ import android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
 import android.widget.TextView
 import kotlin.math.roundToInt
 
-/** Tap-to-talk button shown while music or video plays and the mic stays off. Use from the main thread only. */
+/** Small tap-to-talk button, for when calling the name does not work. Use from the main thread only. */
 internal class SkydiveTalkButton(private val ax: SkydiveWindows, private val onTap: () -> Unit) {
     private val wm = ax.getSystemService(WindowManager::class.java)!!
     private var button: TextView? = null
@@ -25,13 +22,11 @@ internal class SkydiveTalkButton(private val ax: SkydiveWindows, private val onT
     fun show() {
         if (button != null) return
         val view = TextView(ax).apply {
-            text = "🎤 మాట్లాడు"
-            textSize = 16f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setTextColor(Color.WHITE)
+            text = "🎤"
+            contentDescription = "మాట్లాడు"
+            textSize = 18f
+            alpha = 0.8f
             gravity = Gravity.CENTER
-            minHeight = dp(48)
-            setPadding(dp(18), dp(8), dp(18), dp(8))
             background = GradientDrawable().apply {
                 cornerRadius = dp(99).toFloat()
                 setColor(0xf21a73e8.toInt())
@@ -41,11 +36,12 @@ internal class SkydiveTalkButton(private val ax: SkydiveWindows, private val onT
         val bottom = wm.maximumWindowMetrics.windowInsets
             .getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom
         val params = WindowManager.LayoutParams(
-            WRAP_CONTENT, WRAP_CONTENT, TYPE_ACCESSIBILITY_OVERLAY,
+            dp(48), dp(48), TYPE_ACCESSIBILITY_OVERLAY,
             FLAG_NOT_FOCUSABLE or FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = bottom + dp(72)
+            gravity = Gravity.BOTTOM or Gravity.START
+            x = dp(12)
+            y = bottom + dp(96)
         }
         if (runCatching { wm.addView(view, params) }.isSuccess) button = view
     }

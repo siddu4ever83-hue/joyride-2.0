@@ -105,8 +105,8 @@ internal class MultiProviderSession(
     @Volatile private var lastSpokenText = ""
     // Null means the recognizer rejected Telugu and the phone's own language is used.
     private var recognitionLanguage: String? = "te-IN"
-    private val wakeWord = WakeWord(owner, onWake = { wakeUp() }, onUnavailable = { rest() })
-    // Shown only when the wake word engine cannot run on this phone.
+    private val wakeWord = WakeWord(owner, onWake = { wakeUp() }, onProblem = { owner.showBanner("పేరు వినలేకపోతున్నాను. 🎤 నొక్కండి ($it)") })
+    // Always there while resting, in case the name is not heard.
     private val talkButton = SkydiveTalkButton(ax) { wakeUp() }
     private var followUp = false
     @Volatile private var ttsReady = false
@@ -137,7 +137,7 @@ internal class MultiProviderSession(
                         launchTask(initialTask)
                     } else if (voiceLoop) {
                         rest()
-                        owner.showBanner("“హే జాయ్” అని పిలవండి")
+                        owner.showBanner("“జానీ” అని పిలవండి")
                     } else {
                         listenForCommand()
                     }
@@ -295,7 +295,7 @@ internal class MultiProviderSession(
         return heardWords.count { it in spoken } >= heardWords.size * 0.8
     }
 
-    /** Stays silent and invisible until the user says "Hey Joy". */
+    /** Stays silent and invisible until the user says "Johnny". */
     private fun rest() {
         if (closed || busy) return
         if (owner.paused) {
@@ -317,7 +317,8 @@ internal class MultiProviderSession(
         speech?.destroy()
         speech = null
         owner.setAwake(false)
-        if (!wakeWord.start()) talkButton.show()
+        talkButton.show()
+        wakeWord.start()
     }
 
     private fun wakeUp() {

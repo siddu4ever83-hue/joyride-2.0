@@ -635,6 +635,9 @@ test('spoken Telugu commands map to commands the planner understands', () => {
     'వెనక్కి వెళ్ళు': 'go back',
     'హోమ్ స్క్రీన్': 'go home',
     'ఆపు': 'stop',
+    'జానీ యూట్యూబ్ ఓపెన్ చెయ్': 'open YouTube',
+    'Hey Johnny, open YouTube': 'open YouTube',
+    'జానీ': '',
   };
   for (const [heard, want] of Object.entries(cases)) assert.equal(normalizeSpokenCommand(heard), want, heard);
   assert.equal(parseOrderedTaskSteps(normalizeSpokenCommand('యూట్యూబ్ ఓపెన్ చెయ్'))[0].app, 'YouTube');

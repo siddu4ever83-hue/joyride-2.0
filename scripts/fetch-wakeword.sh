@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Downloads the offline "Hey Joy" engine and model (sherpa-onnx, Apache-2.0). Run once before building.
+# Downloads the offline wake word engine and model (sherpa-onnx, Apache-2.0). Run once before building.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 BASE=https://github.com/k2-fsa/sherpa-onnx/releases/download

@@ -181,7 +181,7 @@ export function providerSupportsVision(config) {
 }
 
 export const CONVERSATION_SYSTEM_PROMPT =
-  'You are Joy, a fast, helpful bilingual Telugu-English AI voice assistant. Understand Telugu, English, and naturally mixed Telugu-English speech. Detect the language the user is speaking and reply in that same language. If the user mixes Telugu and English, reply naturally using the same mix. Use Telugu script for Telugu words, not Hindi or transliteration. Give clear, accurate, concise answers in plain text without markdown clutter.';
+  'You are Johnny (జానీ), a fast, helpful bilingual Telugu-English AI voice assistant. Understand Telugu, English, and naturally mixed Telugu-English speech. Detect the language the user is speaking and reply in that same language. If the user mixes Telugu and English, reply naturally using the same mix. Use Telugu script for Telugu words, not Hindi or transliteration. Give clear, accurate, concise answers in plain text without markdown clutter.';
 
 const DEVICE_INTENT_HINTS =
   /\b(?:screen|screenshot|display|wallpaper|icon|button|page|window|battery|notification|notifications|wifi|wi-fi|bluetooth|hotspot|brightness|volume|flashlight|torch|tap|click|press|touch|double[\s-]?tap|long[\s-]?press|swipe|scroll|drag|type|open|launch|start|close|install|uninstall|settings|camera|dial|call|message|msg|sms|whatsapp|instagram|youtube|chrome|gmail|telegram|play\s+|search\s+(?:on|in)\b|draw|circle|highlight|clear\s+ink|go\s+back|go\s+home|recents?|back\s+jao|home\s+jao|kholo|chalao|dabao|bhejo|dikhao\s+screen|kya\s+khula)\b/i;
@@ -204,13 +204,16 @@ const TELUGU_OPEN_RE = new RegExp(`^(.+?)(?:\\s+(?:యాప్|app))?(?:ని|
 const TELUGU_SCROLL_RE = new RegExp(`^(?:(కిందికి|కిందకి|కిందకు|పైకి|పైకు)\\s+)?(?:స్క్రోల్|scroll)${TELUGU_POLITE}$`, 'iu');
 const TELUGU_BACK_RE = new RegExp(`^(?:వెనక్కి|వెనక్కు|బ్యాక్|బ్యాక్‌కి)(?:\\s*(?:వెళ్ళు|వెళ్లు|వెళ్ళండి|వెళ్లండి|రా))?${TELUGU_POLITE}$`, 'u');
 const TELUGU_HOME_RE = /^(?:హోమ్|హోం)(?:\s*స్క్రీన్)?(?:\s*కి)?(?:\s*(?:వెళ్ళు|వెళ్లు|వెళ్ళండి|వెళ్లండి))?$/u;
+// The name is often repeated in front of the command.
+const NAME_RE = /^\s*(?:(?:హే|హేయ్|హాయ్|hey|hi)\s+)?(?:జానీ|జానీ,|జాని|జాన్నీ|johnny|jaani|jani)(?=[\s,.!]|$)[\s,.!]*/iu;
 const TELUGU_STOP_RE = /^(?:ఆపు|ఆపండి|ఆపేయ్|ఆగు|ఆగండి|స్టాప్|క్యాన్సిల్|చాలు)$/u;
 const TELUGU_DEVICE_HINTS =
   /(?:ఓపెన్|తెరువు|తెరవ|స్క్రోల్|స్క్రీన్|క్లిక్|నొక్కు|నొక్కండి|బటన్|టైప్|మెసేజ్|కాల్\s+చె|కాల్\s+చే|వాట్సాప్|వాట్సప్|యూట్యూబ్|సెట్టింగ్|కెమెరా|వైఫై|బ్లూటూత్|వెనక్కి|ప్లే\s+చె|ప్లే\s+చే|సెర్చ్\s+చె|సెర్చ్\s+చే)/u;
 
 /** Maps a spoken Telugu or mixed command to English. Anything that is not a simple command is returned unchanged. */
 export function normalizeSpokenCommand(text) {
-  const raw = String(text || '').normalize('NFC').replace(/\s+/g, ' ').trim().replace(/[.!?।]+$/u, '').trim();
+  const spoken = String(text || '').replace(NAME_RE, '').trim();
+  const raw = spoken.normalize('NFC').replace(/\s+/g, ' ').replace(/[.!?।]+$/u, '').trim();
   if (!raw) return '';
   if (TELUGU_STOP_RE.test(raw)) return 'stop';
   if (TELUGU_BACK_RE.test(raw)) return 'go back';
@@ -223,7 +226,7 @@ export function normalizeSpokenCommand(text) {
     const app = TELUGU_APP_NAMES[name] || (/^[a-z0-9][a-z0-9 .+-]*$/i.test(name) && name.split(' ').length <= 3 ? name : '');
     if (app) return `open ${app}`;
   }
-  return String(text || '').trim();
+  return spoken;
 }
 
 export function classifyTaskIntent(task, observation = {}) {
@@ -255,7 +258,7 @@ export function providerFormatElements(elements = []) {
 
 export function providerSystemPrompt(screenWidth, screenHeight) {
   return [
-    `You are Joy, a fast Android assistant. Screen coords: 0<=x<${screenWidth}, 0<=y<${screenHeight}.`,
+    `You are Johnny (జానీ), a fast Android assistant. Screen coords: 0<=x<${screenWidth}, 0<=y<${screenHeight}.`,
     'Reply ONLY with one valid JSON object: {"label":"HUD","say":"short reply","done":false,"actions":[...]}',
     'Every item in "actions" MUST be an object with explicit string "type" from the canonical schema:',
     '- {"type":"tap_element","element":ID}',
