@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.Build
@@ -105,6 +106,13 @@ internal class MultiProviderSession(
     @Volatile private var lastSpokenText = ""
     // Null means the recognizer rejected Telugu and the phone's own language is used.
     private var recognitionLanguage: String? = "te-IN"
+    private val audio = owner.getSystemService(AudioManager::class.java)!!
+    private val talkButton = SkydiveTalkButton(ax) { talkNow() }
+    // Listening takes audio focus, which pauses the user's song. While media plays the mic opens only on a tap.
+    private var tappedToTalk = false
+    private var mediaSeen = 0
+    private var mediaLastAt = 0L
+    private var mediaCheckAfter = 0L
     private val listenAgain = Runnable { if (!closed && !busy) listenNextVoiceTurn() }
 
     fun start() {
@@ -213,6 +221,8 @@ internal class MultiProviderSession(
         confirmOverlay.cancel()
         speech?.destroy()
         speech = null
+        tappedToTalk = false
+        talkButton.hide()
         tts?.stop()
         speechFinished(pendingUtterance)
         if (initialTask.isNotEmpty()) owner.end("Stopped: payment or bank app opened")
@@ -279,6 +289,46 @@ internal class MultiProviderSession(
         return heardWords.count { it in spoken } >= heardWords.size * 0.8
     }
 
+    private fun talkNow() {
+        if (closed || busy || owner.paused) return
+        tts?.stop()
+        speechFinished(pendingUtterance)
+        tappedToTalk = true
+        listenNextVoiceTurn()
+    }
+
+    private fun voiceTurnEnded() {
+        // The song we paused needs a moment to resume before we can tell that it is playing.
+        if (tappedToTalk) mediaCheckAfter = SystemClock.elapsedRealtime() + 2_500L
+        tappedToTalk = false
+    }
+
+    /** Keeps the mic closed during songs and videos so they are neither interrupted nor mistaken for the user. */
+    private fun waitForMedia(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (now < mediaCheckAfter) {
+            scheduleListening(mediaCheckAfter - now)
+            return true
+        }
+        if (audio.isMusicActive) {
+            mediaLastAt = now
+            // Two checks in a row, so the end of Joy's own speech does not count as a song.
+            if (++mediaSeen >= 2 && !talkButton.isShowing) {
+                talkButton.show()
+                owner.showBanner("ఆడియో ప్లే అవుతోంది. మాట్లాడాలంటే 🎤 నొక్కండి")
+            }
+            scheduleListening(if (mediaSeen < 2) 500 else 1_000)
+            return true
+        }
+        // Wait out short gaps between songs.
+        if (mediaSeen >= 2 && now - mediaLastAt < 2_000L) {
+            scheduleListening(500)
+            return true
+        }
+        mediaSeen = 0
+        return false
+    }
+
     private fun listenNextVoiceTurn() {
         if (closed || busy) return
         if (owner.paused) {
@@ -291,6 +341,8 @@ internal class MultiProviderSession(
             scheduleListening(200)
             return
         }
+        if (!tappedToTalk && waitForMedia()) return
+        talkButton.hide()
         if (owner.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             owner.showBanner("Allow mic in Joyride, or use Type task")
             return
@@ -315,6 +367,7 @@ internal class MultiProviderSession(
             override fun onEvent(eventType: Int, params: Bundle?) {}
             override fun onError(error: Int) {
                 if (closed || !voiceLoop) return
+                voiceTurnEnded()
                 if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                     owner.showBanner("Microphone permission required for voice")
                     return
@@ -336,7 +389,9 @@ internal class MultiProviderSession(
             override fun onResults(results: Bundle?) {
                 val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                 if (closed || busy) return
-                if (spoken.isEmpty() || isSpeaking() || isOwnEcho(spoken)) {
+                val fromMedia = !tappedToTalk && audio.isMusicActive
+                voiceTurnEnded()
+                if (spoken.isEmpty() || fromMedia || isSpeaking() || isOwnEcho(spoken)) {
                     scheduleListening(300)
                     return
                 }
@@ -1374,6 +1429,7 @@ internal class MultiProviderSession(
         confirmOverlay.cancel()
         main.removeCallbacks(listenAgain)
         main.post {
+            talkButton.hide()
             speech?.destroy()
             speech = null
             tts?.stop()
