@@ -638,15 +638,50 @@ test('spoken Telugu commands map to commands the planner understands', () => {
     'జానీ యూట్యూబ్ ఓపెన్ చెయ్': 'open YouTube',
     'Hey Johnny, open YouTube': 'open YouTube',
     'జానీ': '',
+    'ఇన్‌స్టాగ్రామ్ ఓపెన్ రీల్స్ స్క్రోల్ చెయ్': 'open Instagram then tap Reels then scroll down',
+    'ఇన్‌స్టాగ్రామ్ ఓపెన్ చేసి రీల్స్ స్క్రోల్ చెయ్': 'open Instagram then tap Reels then scroll down',
+    'instam open reels scroll chey': 'open Instagram then tap Reels then scroll down',
+    'రీల్స్ ఓపెన్ చెయ్': 'open Instagram then tap Reels',
+    'షార్ట్స్ ఓపెన్ చెయ్': 'open YouTube then tap Shorts',
+    'రీల్స్ స్క్రోల్ చెయ్': 'scroll down',
+    'నెక్స్ట్ రీల్': 'scroll down',
+    'ఇన్‌స్టాగ్రామ్ క్లోజ్ చెయ్': 'close app Instagram',
+    'instagram close chey': 'close app Instagram',
+    'close Instagram': 'close app Instagram',
+    'క్లోజ్ చెయ్': 'close app',
+    'యూట్యూబ్ క్లోజ్ చేసి వాట్సాప్ ఓపెన్ చెయ్': 'close app YouTube then open WhatsApp',
+    'flipkart close chey': 'close app flipkart',
   };
   for (const [heard, want] of Object.entries(cases)) assert.equal(normalizeSpokenCommand(heard), want, heard);
   assert.equal(parseOrderedTaskSteps(normalizeSpokenCommand('యూట్యూబ్ ఓపెన్ చెయ్'))[0].app, 'YouTube');
 });
 
 test('ordinary Telugu and English speech is left alone', () => {
+  assert.equal(kernelClassifyIntent({ providerId: 'gemini' }, { task: 'ఈ ఫోటోని సేవ్ చెయ్', step: 1 }).intent, 'device_task');
   for (const text of ['ఈరోజు వాతావరణం ఎలా ఉంది', 'నువ్వు ఎలా ఉన్నావ్', 'open YouTube', 'open Chrome and search weather', 'what is AI?', 'మీ పేరు ఏంటి?']) {
     assert.equal(normalizeSpokenCommand(text), text);
   }
   assert.equal(kernelClassifyIntent({ providerId: 'gemini' }, { task: 'ఈరోజు వాతావరణం ఎలా ఉంది', step: 1 }).intent, 'conversation');
   assert.equal(kernelClassifyIntent({ providerId: 'gemini' }, { task: 'వాట్సాప్‌లో రవికి మెసేజ్ పంపు', step: 1 }).intent, 'device_task');
+});
+
+test('opening an app, choosing Reels and scrolling runs without the AI', () => {
+  const state = createTaskState('open Instagram then tap Reels then scroll up', 't');
+  assert.deepEqual(state.steps.map(s => s.kind), ['open_app', 'tap_target', 'scroll']);
+  assert.equal(state.steps[2].dy, -420);
+  const config = { providerId: 'gemini', apiKey: 'k' };
+  const base = { task: 'x', step: 2, screenWidth: 540, screenHeight: 1200, foregroundPackage: 'com.miui.home', elements: [] };
+  const opened = kernelPrepareStep(config, { ...base, taskState: state });
+  assert.deepEqual(opened.result.steps.map(s => s.kind).slice(-2), ['open_app', 'wait']);
+  verifyStepOutcome(state, opened.action, { ok: true, launchedPackage: 'com.instagram.android', launchedLabel: 'Instagram' }, base, { foregroundPackage: 'com.instagram.android' });
+  const reel = (id, y) => ({ id, role: 'View', label: 'Reels', desc: 'Reels', x: 100, y, clickable: true });
+  const tapped = kernelPrepareStep(config, { ...base, foregroundPackage: 'com.instagram.android', elements: [reel(1, 300), reel(2, 1150)], taskState: state });
+  assert.equal(tapped.action.element, 2);
+});
+
+test('closing an app is allowed before opening another one', () => {
+  const state = createTaskState('close app YouTube then open WhatsApp', 't');
+  const out = kernelPrepareStep({ providerId: 'gemini' }, { task: 'x', step: 2, screenWidth: 540, screenHeight: 1200, foregroundPackage: 'com.google.android.youtube', elements: [], taskState: state });
+  assert.equal(out.mode, 'steps');
+  assert.ok(out.result.steps.some(s => s.kind === 'close_app' && s.app === 'YouTube'));
 });

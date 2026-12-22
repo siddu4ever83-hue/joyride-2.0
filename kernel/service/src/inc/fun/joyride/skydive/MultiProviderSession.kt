@@ -106,8 +106,8 @@ internal class MultiProviderSession(
     // Null means the recognizer rejected Telugu and the phone's own language is used.
     private var recognitionLanguage: String? = "te-IN"
     private val wakeWord = WakeWord(owner, onWake = { wakeUp() }, onProblem = { owner.showBanner("పేరు వినలేకపోతున్నాను. 🎤 నొక్కండి ($it)") })
-    // Always there while resting, in case the name is not heard.
-    private val talkButton = SkydiveTalkButton(ax) { wakeUp() }
+    private val button = SkydiveFloatingButton(ax, onTap = { toggleMic() }, onHold = { talkNow() })
+    private var micOff = false
     private var followUp = false
     @Volatile private var ttsReady = false
     private val listenAgain = Runnable { rest() }
@@ -224,7 +224,7 @@ internal class MultiProviderSession(
         speech = null
         followUp = false
         wakeWord.stop()
-        talkButton.hide()
+        if (voiceLoop && initialTask.isEmpty()) button.show(SkydiveFloatingButton.Mode.OFF)
         tts?.stop()
         speechFinished(pendingUtterance)
         if (initialTask.isNotEmpty()) owner.end("Stopped: payment or bank app opened")
@@ -241,6 +241,7 @@ internal class MultiProviderSession(
         if (closed || owner.paused || taskText.isBlank()) return
         wakeWord.stop()
         owner.hideBanner()
+        if (voiceLoop && initialTask.isEmpty()) button.show(SkydiveFloatingButton.Mode.WORKING)
         activeJob?.cancel()
         activeJob = scope.launch {
             val command = runCatching {
@@ -317,14 +318,45 @@ internal class MultiProviderSession(
         speech?.destroy()
         speech = null
         owner.setAwake(false)
-        talkButton.show()
+        if (micOff) {
+            button.show(SkydiveFloatingButton.Mode.OFF)
+            return
+        }
+        button.show(SkydiveFloatingButton.Mode.READY)
         wakeWord.start()
+    }
+
+    private fun toggleMic() {
+        if (closed || owner.paused) return
+        if (micOff) {
+            micOff = false
+            rest()
+        } else turnMicOff()
+    }
+
+    private fun talkNow() {
+        if (closed || owner.paused) return
+        micOff = false
+        wakeUp()
+    }
+
+    private fun turnMicOff() {
+        if (closed || busy || micOff) return
+        micOff = true
+        followUp = false
+        wakeWord.stop()
+        speech?.destroy()
+        speech = null
+        tts?.stop()
+        speechFinished(pendingUtterance)
+        owner.hideBanner()
+        rest()
     }
 
     private fun wakeUp() {
         if (closed || busy || owner.paused) return
         wakeWord.stop()
-        talkButton.hide()
+        button.show(SkydiveFloatingButton.Mode.HEARING)
         tts?.stop()
         speechFinished(pendingUtterance)
         owner.setAwake(true)
@@ -1218,6 +1250,7 @@ internal class MultiProviderSession(
                         StepExecOutcome(ok = false, message = "App not found: $query")
                 }
             }
+            "close_app" -> closeApp(step.optString("app"))
             "ink", "ink_text", "clear_ink" -> {
                 val params = if (kind == "clear_ink") JSONObject().put("clear", true) else step
                 val res = dispatchDirect("skydive_ink", params)
@@ -1323,9 +1356,39 @@ internal class MultiProviderSession(
         return currentForegroundPackage() == expectedPkg
     }
 
-    private suspend fun openInstalledApp(query: String): LaunchOutcome {
+    /** Removes the app in front from Recents, as a person would, and returns to the home screen. */
+    private suspend fun closeApp(query: String): StepExecOutcome {
+        val front = currentForegroundPackage()
+        if (query.isNotBlank() && matchApps(query).none { it.second == front }) {
+            speak("ఆ యాప్ ఇప్పుడు ముందు తెరిచి లేదు")
+            return StepExecOutcome(ok = true, message = "$query is not in front")
+        }
+        val home = owner.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
+            ?.activityInfo?.packageName
+        if (front.isNotEmpty() && front != home) {
+            if (withContext(Dispatchers.Main) { ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS) }) {
+                // Recents opens with the current app in the middle. Wait for its animation before swiping it away.
+                delay(1_000)
+                if (currentForegroundPackage() != front) {
+                    val x = captureSize.first / 2
+                    dispatchDirect(
+                        "drag",
+                        JSONObject().put("from_x", x).put("from_y", captureSize.second * 11 / 20)
+                            .put("to_x", x).put("to_y", captureSize.second / 40),
+                    )
+                    delay(500)
+                }
+            }
+        }
+        val done = withContext(Dispatchers.Main) { ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) }
+        delay(200)
+        return StepExecOutcome(ok = done, message = if (done) "" else "Could not close the app")
+    }
+
+    /** Installed apps matching a spoken name, as label and package. */
+    private fun matchApps(query: String): List<Pair<String, String>> {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) return LaunchOutcome.NotFound(query)
+        if (q.isEmpty()) return emptyList()
         val pm = owner.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = pm.queryIntentActivities(intent, 0)
@@ -1339,10 +1402,14 @@ internal class MultiProviderSession(
         val wordMatches = if (exact.isNotEmpty()) exact else candidates.filter {
             wordRe.containsMatchIn(it.first) || it.second.lowercase().endsWith(".$q")
         }
-        val fuzzyMatches = if (wordMatches.isNotEmpty()) wordMatches else candidates.filter {
+        return if (wordMatches.isNotEmpty()) wordMatches else candidates.filter {
             it.first.lowercase().contains(q) || it.second.lowercase().contains(q)
         }
+    }
 
+    private suspend fun openInstalledApp(query: String): LaunchOutcome {
+        val pm = owner.packageManager
+        val fuzzyMatches = matchApps(query)
         if (fuzzyMatches.isEmpty()) return LaunchOutcome.NotFound(query)
         if (fuzzyMatches.size > 1) {
             return LaunchOutcome.Ambiguous(query, fuzzyMatches.map { it.first }.take(4))
@@ -1395,7 +1462,7 @@ internal class MultiProviderSession(
         main.removeCallbacks(listenAgain)
         main.post {
             wakeWord.close()
-            talkButton.hide()
+            button.hide()
             speech?.destroy()
             speech = null
             tts?.stop()

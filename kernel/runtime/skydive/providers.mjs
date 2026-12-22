@@ -190,22 +190,111 @@ const COMPLEX_REASONING_HINTS =
   /\b(?:explain|compare|analyze|analyse|derive|prove|debug|architect|design|difference\s+between|step[\s-]by[\s-]step|why\s+does|how\s+does|complexity|algorithm|code|write\s+a\s+(?:program|function|script|essay))\b/i;
 
 // Telugu speech results arrive in Telugu script, so commands are mapped to the English forms the planner parses.
-const TELUGU_APP_NAMES = Object.freeze({
-  'యూట్యూబ్': 'YouTube', 'యుట్యూబ్': 'YouTube', 'వాట్సాప్': 'WhatsApp', 'వాట్సప్': 'WhatsApp', 'వాట్సాప్\u200c': 'WhatsApp',
-  'ఇన్‌స్టాగ్రామ్': 'Instagram', 'ఇన్స్టాగ్రామ్': 'Instagram', 'ఇంస్టాగ్రామ్': 'Instagram',
-  'ఫేస్‌బుక్': 'Facebook', 'ఫేస్బుక్': 'Facebook', 'క్రోమ్': 'Chrome', 'జీమెయిల్': 'Gmail', 'జిమెయిల్': 'Gmail',
-  'కెమెరా': 'Camera', 'కెమేరా': 'Camera', 'సెట్టింగ్స్': 'Settings', 'సెట్టింగులు': 'Settings', 'మ్యాప్స్': 'Maps',
-  'టెలిగ్రామ్': 'Telegram', 'కాలిక్యులేటర్': 'Calculator', 'క్యాలిక్యులేటర్': 'Calculator', 'క్లాక్': 'Clock',
-  'క్యాలెండర్': 'Calendar', 'ఫోటోస్': 'Photos', 'ప్లే స్టోర్': 'Play Store', 'ప్లేస్టోర్': 'Play Store', 'స్పాటిఫై': 'Spotify',
+const SPOKEN_APPS = Object.freeze({
+  YouTube: ['యూట్యూబ్', 'యుట్యూబ్', 'youtube', 'you tube'], WhatsApp: ['వాట్సాప్', 'వాట్సప్', 'వాట్సఅప్', 'whatsapp'],
+  Instagram: ['ఇన్స్టాగ్రామ్', 'ఇంస్టాగ్రామ్', 'ఇన్స్టాగ్రాం', 'ఇంస్టాగ్రాం', 'ఇన్స్టా', 'ఇంస్టా', 'ఇన్స్టామ్', 'ఇన్స్టాం', 'instagram', 'insta', 'instam'],
+  Facebook: ['ఫేస్బుక్', 'facebook'], Chrome: ['క్రోమ్', 'chrome'], Gmail: ['జీమెయిల్', 'జిమెయిల్', 'gmail'],
+  Camera: ['కెమెరా', 'కెమేరా', 'camera'], Settings: ['సెట్టింగ్స్', 'సెట్టింగులు', 'settings'], Maps: ['మ్యాప్స్', 'maps'],
+  Telegram: ['టెలిగ్రామ్', 'telegram'], Calculator: ['కాలిక్యులేటర్', 'క్యాలిక్యులేటర్', 'calculator'], Clock: ['క్లాక్', 'clock'],
+  Calendar: ['క్యాలెండర్', 'calendar'], Photos: ['ఫోటోస్', 'photos'], 'Play Store': ['ప్లేస్టోర్', 'playstore', 'play store'],
+  Spotify: ['స్పాటిఫై', 'spotify'],
 });
+const SPOKEN_WORDS = Object.freeze({
+  OPEN: ['ఓపెన్', 'తెరువు', 'తెరవు', 'తెరవండి', 'తెరువండి', 'స్టార్ట్', 'open', 'start', 'launch', 'theruvu'],
+  CLOSE: ['క్లోజ్', 'మూసేయ్', 'మూసెయ్', 'మూసెయ్యి', 'మూసేయి', 'మూసేయండి', 'ముసేయ్', 'close', 'exit', 'quit'],
+  SCROLL: ['స్క్రోల్', 'స్క్రోలింగ్', 'స్క్రోలు', 'scroll', 'scrol', 'swipe', 'స్వైప్'],
+  UP: ['పైకి', 'పైకు', 'అప్', 'up'], DOWN: ['కిందికి', 'కిందకి', 'కిందకు', 'క్రిందికి', 'డౌన్', 'down'],
+  NEXT: ['నెక్స్ట్', 'తర్వాతి', 'next'], PREVIOUS: ['ప్రీవియస్', 'మునుపటి', 'previous'],
+  BACK: ['వెనక్కి', 'వెనక్కు', 'బ్యాక్', 'back'], HOME: ['హోమ్', 'హోం', 'home'],
+  REELS: ['రీల్స్', 'రీల్', 'reels', 'reel'], SHORTS: ['షార్ట్స్', 'షార్ట్', 'shorts', 'short'],
+  // Words that carry no action of their own. "చెయ్" always refers to the word before it.
+  FILLER: ['చేయండి', 'చెయ్యండి', 'చేయి', 'చెయ్యి', 'చెయ్', 'చేయ్', 'చేయు', 'చేసేయ్', 'చేసెయ్', 'చేసి', 'చేసాక', 'చేశాక', 'చేస్తూ', 'చెయి',
+    'chey', 'cheyi', 'cheyyi', 'cheyandi', 'chesi', 'వెళ్ళు', 'వెళ్లు', 'వెళ్ళండి', 'వెళ్లండి', 'రా', 'go', 'to', 'యాప్', 'యాప్ని', 'app', 'the',
+    'ని', 'ను', 'లో', 'కి', 'కు', 'స్క్రీన్', 'screen', 'తర్వాత', 'ఆ', 'ఈ', 'మరియు', 'and', 'then', 'ప్లీజ్', 'please', 'ఒకసారి', 'కొంచెం', 'ఇప్పుడు', 'దీన్ని', 'దీనిని', 'this', 'వీడియో', 'video'],
+});
+const SPOKEN_LOOKUP = new Map([
+  ...Object.entries(SPOKEN_APPS).flatMap(([app, names]) => names.map(name => [name, { app }])),
+  ...Object.entries(SPOKEN_WORDS).flatMap(([word, names]) => names.map(name => [name, { word }])),
+]);
+const SPOKEN_SUFFIX = /(?:ని|ను|లో|కి|కు|లోకి)$/u;
+const CHEY = '(?:చేయండి|చెయ్యండి|చేయి|చెయ్యి|చెయ్|చేయ్|చేయు|చేసేయ్|చేసెయ్|చెయి|chey|cheyi|cheyyi|cheyandi)';
+// A sentence ending in "చెయ్" is an instruction, never small talk.
+const TELUGU_COMMAND_END = new RegExp(`(?:^|\\s)${CHEY}[\\s.!]*$`, 'iu');
+const UNKNOWN_APP_RE = new RegExp(`^([a-z0-9][a-z0-9.+-]*(?: [a-z0-9][a-z0-9.+-]*){0,2}?)(?: (?:app|యాప్))?(?:ని|ను)? (open|ఓపెన్|close|క్లోజ్)(?: ${CHEY})?$`, 'iu');
 
-const TELUGU_POLITE = '(?:\\s*(?:చేయండి|చెయ్యండి|చేయి|చెయ్యి|చెయ్|చేయ్|చేయు|చేసేయ్|చేసెయ్|cheyyi|cheyi|chey|cheyandi))?';
-const TELUGU_OPEN_RE = new RegExp(`^(.+?)(?:\\s+(?:యాప్|app))?(?:ని|ను)?\\s+(?:(?:ఓపెన్|open)${TELUGU_POLITE}|తెరువు|తెరవు|తెరవండి|తెరువండి|theruvu)$`, 'iu');
-const TELUGU_SCROLL_RE = new RegExp(`^(?:(కిందికి|కిందకి|కిందకు|పైకి|పైకు)\\s+)?(?:స్క్రోల్|scroll)${TELUGU_POLITE}$`, 'iu');
-const TELUGU_BACK_RE = new RegExp(`^(?:వెనక్కి|వెనక్కు|బ్యాక్|బ్యాక్‌కి)(?:\\s*(?:వెళ్ళు|వెళ్లు|వెళ్ళండి|వెళ్లండి|రా))?${TELUGU_POLITE}$`, 'u');
-const TELUGU_HOME_RE = /^(?:హోమ్|హోం)(?:\s*స్క్రీన్)?(?:\s*కి)?(?:\s*(?:వెళ్ళు|వెళ్లు|వెళ్ళండి|వెళ్లండి))?$/u;
+function spokenToken(token) {
+  return SPOKEN_LOOKUP.get(token) || SPOKEN_LOOKUP.get(token.replace(SPOKEN_SUFFIX, ''));
+}
+
+/** Understands commands made only of known words, in Telugu or English order. Returns null for anything else. */
+function parseSpokenCommand(raw) {
+  const text = raw.toLowerCase().replace(/\u200c/g, '').replace(/[,.!?]/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/play store|ప్లే స్టోర్/g, 'playstore').replace(/you tube/g, 'youtube');
+  const items = text.split(' ').map(spokenToken);
+  if (!items.length || items.some(item => !item)) return null;
+  const words = items.map(item => item.word);
+  const up = words.includes('UP') || words.includes('PREVIOUS');
+  const steps = [];
+  let app = '';
+  let waiting = '';
+  let opened = '';
+  let tab = '';
+  const open = name => {
+    if (opened !== name) steps.push(`open ${name}`);
+    opened = name;
+    app = '';
+  };
+  const openTab = () => {
+    if (!tab) return;
+    if (!opened) open(app || (tab === 'Reels' ? 'Instagram' : 'YouTube'));
+    steps.push(`tap ${tab}`);
+    tab = '';
+  };
+  for (const item of items) {
+    if (item.app) {
+      if (waiting === 'OPEN') open(item.app);
+      else if (waiting === 'CLOSE') steps.push(`close app ${item.app}`);
+      else app = item.app;
+      waiting = '';
+      continue;
+    }
+    switch (item.word) {
+      case 'OPEN':
+        if (app) open(app);
+        else if (tab) openTab();
+        else waiting = 'OPEN';
+        break;
+      case 'CLOSE':
+        if (app) { steps.push(`close app ${app}`); app = ''; }
+        else waiting = 'CLOSE';
+        break;
+      case 'REELS':
+      case 'SHORTS':
+        tab = item.word === 'REELS' ? 'Reels' : 'Shorts';
+        if (waiting === 'OPEN') { openTab(); waiting = ''; }
+        break;
+      case 'SCROLL':
+      case 'NEXT':
+      case 'PREVIOUS':
+        // "Reels scroll" on its own means the reels already on screen.
+        if (tab && (opened || app)) openTab();
+        tab = '';
+        if (app) open(app);
+        if (!/^scroll/.test(steps.at(-1) || '')) steps.push(up ? 'scroll up' : 'scroll down');
+        break;
+      case 'BACK': steps.push('press back'); break;
+      case 'HOME': steps.push('press home'); break;
+    }
+  }
+  if (waiting === 'CLOSE') steps.push('close app');
+  if (tab && opened) openTab();
+  if (waiting === 'OPEN' || app || !steps.length) return null;
+  if (steps.length === 1 && /^press (?:back|home)$/.test(steps[0])) return steps[0].replace('press', 'go');
+  return steps.join(' then ');
+}
+
 // The name is often repeated in front of the command.
-const NAME_RE = /^\s*(?:(?:హే|హేయ్|హాయ్|hey|hi)\s+)?(?:జానీ|జానీ,|జాని|జాన్నీ|johnny|jaani|jani)(?=[\s,.!]|$)[\s,.!]*/iu;
+const NAME_RE = /^\s*(?:(?:హే|హేయ్|హాయ్|hey|hi)\s+)?(?:జానీ|జాని|జాన్నీ|johnny|jaani|jani)(?=[\s,.!]|$)[\s,.!]*/iu;
 const TELUGU_STOP_RE = /^(?:ఆపు|ఆపండి|ఆపేయ్|ఆగు|ఆగండి|స్టాప్|క్యాన్సిల్|చాలు)$/u;
 const TELUGU_DEVICE_HINTS =
   /(?:ఓపెన్|తెరువు|తెరవ|స్క్రోల్|స్క్రీన్|క్లిక్|నొక్కు|నొక్కండి|బటన్|టైప్|మెసేజ్|కాల్\s+చె|కాల్\s+చే|వాట్సాప్|వాట్సప్|యూట్యూబ్|సెట్టింగ్|కెమెరా|వైఫై|బ్లూటూత్|వెనక్కి|ప్లే\s+చె|ప్లే\s+చే|సెర్చ్\s+చె|సెర్చ్\s+చే)/u;
@@ -216,16 +305,10 @@ export function normalizeSpokenCommand(text) {
   const raw = spoken.normalize('NFC').replace(/\s+/g, ' ').replace(/[.!?।]+$/u, '').trim();
   if (!raw) return '';
   if (TELUGU_STOP_RE.test(raw)) return 'stop';
-  if (TELUGU_BACK_RE.test(raw)) return 'go back';
-  if (TELUGU_HOME_RE.test(raw)) return 'go home';
-  const scroll = TELUGU_SCROLL_RE.exec(raw);
-  if (scroll) return /^పై/u.test(scroll[1] || '') ? 'scroll up' : 'scroll down';
-  const open = TELUGU_OPEN_RE.exec(raw);
-  if (open) {
-    const name = open[1].trim();
-    const app = TELUGU_APP_NAMES[name] || (/^[a-z0-9][a-z0-9 .+-]*$/i.test(name) && name.split(' ').length <= 3 ? name : '');
-    if (app) return `open ${app}`;
-  }
+  const command = parseSpokenCommand(raw);
+  if (command) return command;
+  const other = UNKNOWN_APP_RE.exec(raw);
+  if (other) return /open|ఓపెన్/iu.test(other[2]) ? `open ${other[1]}` : `close app ${other[1]}`;
   return spoken;
 }
 
@@ -237,7 +320,7 @@ export function classifyTaskIntent(task, observation = {}) {
   }
   const fast = tryInstantFastPlan(raw, observation);
   if (fast) return 'instant_action';
-  if (!DEVICE_INTENT_HINTS.test(raw) && !TELUGU_DEVICE_HINTS.test(raw)) return 'conversation';
+  if (!DEVICE_INTENT_HINTS.test(raw) && !TELUGU_DEVICE_HINTS.test(raw) && !TELUGU_COMMAND_END.test(raw)) return 'conversation';
   return 'device_task';
 }
 
@@ -267,7 +350,7 @@ export function providerSystemPrompt(screenWidth, screenHeight) {
     '- {"type":"swipe","from_x":X1,"from_y":Y1,"to_x":X2,"to_y":Y2} | {"type":"drag","from_x":X1,"from_y":Y1,"to_x":X2,"to_y":Y2}',
     '- {"type":"scroll","dy":400,"dx":0}',
     '- {"type":"key","key":"back"|"home"|"recents"|"enter"|"spotlight"}',
-    '- {"type":"open_app","app":"Chrome"}',
+    '- {"type":"open_app","app":"Chrome"} | {"type":"close_app"}',
     '- {"type":"ink","xy":[x1,y1,x2,y2],"color":"blue"} | {"type":"ink_text","x":X,"y":Y,"text":"Label"} | {"type":"clear_ink"}',
     '- {"type":"wait","ms":400}',
     'Prefer tap_element/open_app. Never guess passwords/OTPs. Set done:true when finished or when no action is needed.',
@@ -698,6 +781,7 @@ export function validateActionSchema(action, index = 0, elements = []) {
         return { valid: false, errorCode: 'INVALID_ACTION_PARAMS', errorMessage: 'Action "wait" ms must be numeric', payloadSummary: summarizePayloadStructure(action) };
       }
       break;
+    case 'close_app':
     case 'clear_ink':
     case 'done':
     case 'say':
@@ -970,6 +1054,8 @@ export function planToAndroidSteps(plan, observation, safetyResult) {
       steps.push({ kind: 'press_key', key: String(action.key || 'back') });
     } else if (type === 'open_app') {
       steps.push({ kind: 'open_app', app: String(action.app || '') });
+    } else if (type === 'close_app') {
+      steps.push({ kind: 'close_app', app: String(action.app || '') });
     } else if (type === 'ink') {
       const xy = Array.isArray(action.xy) ? action.xy.map((v, idx) => clampCoord(v, idx % 2 === 0 ? w : h)) : pointsToXy(action.points, w, h);
       if (xy.length >= 2) {

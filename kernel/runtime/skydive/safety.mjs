@@ -41,6 +41,7 @@ export const SAFETY_REGISTERED_ACTION_TYPES = Object.freeze(new Set([
   'scroll',
   'key',
   'open_app',
+  'close_app',
   'ink',
   'ink_text',
   'clear_ink',

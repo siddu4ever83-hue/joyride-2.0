@@ -48,6 +48,12 @@ export function parseOrderedTaskSteps(taskText) {
   const steps = [];
   for (const clause of clauses) {
     const low = clause.toLowerCase();
+    const closeM = /^close\s+app(?:\s+(.+))?$/i.exec(clause);
+    if (closeM) {
+      const app = (closeM[1] || '').trim();
+      steps.push({ kind: 'close_app', app, action: { type: 'close_app', app } });
+      continue;
+    }
     const openM = /^(?:open|launch|start)\s+(.+)$/i.exec(clause) || /^(.+?)\s+(?:kholo|chalao|open(?:\s+karo)?)$/i.exec(clause);
     if (openM) {
       let app = openM[1].trim().replace(/^["']|["']$/g, '').replace(/\s+(?:app|only|please|now)$/gi, '');
@@ -113,6 +119,9 @@ export function createTaskState(taskText, taskId = null) {
       text: s.text || '',
       target: s.target || '',
       prompt: s.prompt || '',
+      key: s.key || '',
+      dx: s.dx || 0,
+      dy: s.dy ?? 420,
       intended_action: s.action,
       execution_status: TASK_STATUS.PENDING,
       action_result: null,
@@ -187,7 +196,7 @@ export function guardActionExecution(taskState, action, observation = {}) {
   }
 
   // Never execute typing or send before the requested target app is confirmed open in foreground.
-  if (taskState.target_app && norm.type !== 'open_app') {
+  if (taskState.target_app && norm.type !== 'open_app' && norm.type !== 'close_app') {
     const openDone = !taskState.steps.some(s => s.kind === 'open_app' && normalizeAppToken(s.app) === normalizeAppToken(taskState.target_app) && s.execution_status !== TASK_STATUS.COMPLETED);
     if (!openDone) {
       return { allowed: false, code: 'TARGET_APP_NOT_OPEN', reason: `Cannot run "${norm.type}" before "${taskState.target_app}" opens` };
@@ -440,11 +449,16 @@ export function planDeterministicStepAction(taskState, observation = {}, confirm
     const q = String(active.target || '').toLowerCase();
     const exact = elements.filter(e => e.clickable && [e.label, e.text, e.desc].some(v => String(v || '').trim().toLowerCase() === q));
     const matches = exact.length ? exact : elements.filter(e => e.clickable && [e.label, e.text, e.desc].some(v => String(v || '').toLowerCase().includes(q)));
-    if (matches.length === 1) {
-      action = { type: 'tap_element', element: matches[0].id, label: matches[0].label || active.target };
+    // Reels and Shorts also appear inside the feed. The tab is the lowest one on screen.
+    const tab = /^(?:reels|shorts)$/.test(q) && exact.length > 1 ? exact.reduce((a, b) => (b.y > a.y ? b : a)) : null;
+    const hit = matches.length === 1 ? matches[0] : tab;
+    if (hit) {
+      action = { type: 'tap_element', element: hit.id, label: hit.label || active.target };
     }
   } else if (active.kind === 'key') {
     action = { type: 'key', key: active.key };
+  } else if (active.kind === 'close_app') {
+    action = { type: 'close_app', app: active.app };
   } else if (active.kind === 'scroll') {
     action = { type: 'scroll', dx: active.dx || 0, dy: active.dy ?? 420 };
   }
@@ -466,6 +480,8 @@ export function planDeterministicStepAction(taskState, observation = {}, confirm
     actions: [guard.normalizedAction],
   };
   const androidOut = planToAndroidSteps(stepPlan, observation, safety);
+  // The next step reads the screen, so give a newly opened app or tab time to draw.
+  if (!stepPlan.done && ['open_app', 'tap_target'].includes(active.kind)) androidOut.steps.push({ kind: 'wait', ms: active.kind === 'open_app' ? 1600 : 1200 });
   return {
     guardedOut: false,
     alreadySatisfied: guard.alreadySatisfied,
